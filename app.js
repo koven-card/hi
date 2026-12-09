@@ -3,7 +3,7 @@ const variables = window.FOOD_VARIABLES || {};
 const analysis = window.FOOD_ANALYSIS_RESULTS || {};
 const modelSets = [...(analysis.semwise?.objective4?.models || []), ...(analysis.semwise?.objective5?.models || [])];
 const $ = (selector) => document.querySelector(selector);
-const enabledRegions = new Set(['national', 'midwest', 'northeast', 'south', 'west']);
+const enabledRegions = new Set(['national']);
 
 const regionSeries = [
   { key: 'Inflation_Difference', label: 'National', className: 'national' },
@@ -19,6 +19,8 @@ function init() {
     return;
   }
   const latest = rows[rows.length - 1];
+  initViewTabs();
+  initSpendingCalculator();
   $('#latest-year').textContent = latest.Year;
   $('#home-value').innerHTML = `${fmt(latest.Inflation_FAH)}<small>%</small>`;
   $('#away-value').innerHTML = `${fmt(latest.Inflation_FAFH)}<small>%</small>`;
@@ -45,6 +47,48 @@ function initAnalysisResults() {
   $('#corr-set-select').addEventListener('change', renderCorrelations);
 }
 
+function initViewTabs() {
+  const setView = (view) => {
+    const research = view === 'research';
+    $('#explore-view').hidden = research;
+    $('#research-view').hidden = !research;
+    document.querySelectorAll('.view-tab').forEach(tab => {
+      const active = tab.dataset.view === view;
+      tab.classList.toggle('active', active);
+      tab.setAttribute('aria-selected', String(active));
+      tab.tabIndex = active ? 0 : -1;
+    });
+    document.querySelectorAll('.rail-link').forEach(link => link.classList.remove('active'));
+    const activeLink = research
+      ? document.querySelector('.rail-link[data-view="research"]')
+      : document.querySelector('.rail-link[href="#spending-calculator"]');
+    activeLink?.classList.add('active');
+    const target = research ? $('#research-results') : $('#spending-calculator');
+    target.scrollIntoView({ behavior: 'smooth', block: 'start' });
+  };
+  document.querySelectorAll('.view-tab').forEach(tab => tab.addEventListener('click', () => setView(tab.dataset.view)));
+  document.querySelectorAll('.rail-link').forEach(link => link.addEventListener('click', event => {
+    const view = link.dataset.view || 'explore';
+    setView(view);
+    document.querySelectorAll('.rail-link').forEach(item => item.classList.remove('active'));
+    link.classList.add('active');
+    if (link.hash === '#definitions') $('#definitions').open = true;
+    if (view === 'research') event.preventDefault();
+  }));
+  document.querySelectorAll('a[href="#definitions"]').forEach(link => link.addEventListener('click', () => {
+    $('#definitions').open = true;
+  }));
+  document.querySelector('.view-tabs').addEventListener('keydown', event => {
+    if (!['ArrowLeft', 'ArrowRight'].includes(event.key)) return;
+    const current = event.target.closest('.view-tab');
+    if (!current) return;
+    event.preventDefault();
+    const next = current.dataset.view === 'explore' ? 'research' : 'explore';
+    document.querySelector(`[data-view="${next}"].view-tab`).focus();
+    setView(next);
+  });
+}
+
 function renderNotebookTests() {
   const tests = analysis.notebookTests || [];
   $('#test-grid').innerHTML = tests.map(test => {
@@ -69,8 +113,8 @@ function renderSemwiseModel() {
   const model = modelSets[Number($('#sem-model-select').value)] || modelSets[0];
   if (!model) return;
   const rSquared = Object.values(model.rSquared || {})[0];
-  $('#model-summary').innerHTML = `<div class="model-chip"><span>OBSERVATIONS</span><strong>${model.sampleSize}</strong></div><div class="model-chip"><span>VARIANCE EXPLAINED</span><strong>${Number(rSquared).toFixed(3)}</strong></div><div class="model-chip"><span>ESTIMATOR</span><strong>${escapeHtml(model.estimator === 'MLR' ? 'Robust maximum likelihood' : (model.estimator || 'Robust maximum likelihood'))}</strong></div><div class="model-chip"><span>SOFTWARE</span><strong>${escapeHtml(model.engine || 'SEMwise')}</strong></div>`;
-  $('#model-paths').innerHTML = (model.paths || []).map(path => {
+  $('#model-summary').innerHTML = `<div class="model-chip"><span>OBSERVATIONS</span><strong>${model.sampleSize}</strong></div><div class="model-chip"><span>VARIANCE EXPLAINED</span><strong>${Number(rSquared).toFixed(3)}</strong></div><div class="model-chip" title="The estimation method the model uses to calculate its effects."><span>ESTIMATION METHOD</span><strong>${escapeHtml(model.estimator === 'MLR' ? 'Robust maximum likelihood' : (model.estimator || 'Robust maximum likelihood'))}</strong><small>How the model calculates its effects</small></div><div class="model-chip"><span>SOFTWARE</span><strong>${escapeHtml(model.engine || 'SEMwise')}</strong></div>`;
+  $('#model-paths').innerHTML = [...(model.paths || [])].sort((a, b) => a.p - b.p).map(path => {
     const significant = path.p < .05;
     const pDisplay = formatP(path.p);
     return `<tr class="${significant ? 'significant' : ''}"><td>${escapeHtml(prettyName(path.predictor))}</td><td>${Number(path.standardized).toFixed(3)}</td><td class="${significant ? 'pvalue-strong' : ''}">${pDisplay}</td><td><span class="result-status ${significant ? 'sig' : 'nonsig'}">${significant ? 'p < .05' : 'not significant'}</span></td></tr>`;
@@ -86,7 +130,10 @@ function renderCorrelations() {
   const setName = $('#corr-set-select').value;
   const set = setName === 'objective5' ? analysis.semwise?.objective5 : analysis.semwise?.objective4;
   const corrRows = set?.correlations || [];
-  $('#correlation-rows').innerHTML = corrRows.map(corr => `<tr><td>${escapeHtml(prettyName(corr.a))}</td><td>${escapeHtml(prettyName(corr.b))}</td><td>${Number(corr.r).toFixed(3)}</td><td class="${corr.p < .05 ? 'pvalue-strong' : ''}">${formatP(corr.p)}</td><td>${corr.n}</td></tr>`).join('') || '<tr><td colspan="5">No saved correlations found.</td></tr>';
+  $('#correlation-rows').innerHTML = corrRows.map(corr => {
+    const explanation = `${prettyName(corr.a)} and ${prettyName(corr.b)}: Pearson correlation checks whether the two measures tend to move together in a straight-line pattern. r = ${Number(corr.r).toFixed(3)}; values closer to +1 move together, values closer to −1 move in opposite directions, and values near 0 show little linear relationship.`;
+    return `<tr title="${escapeHtml(explanation)}"><td>${escapeHtml(prettyName(corr.a))}</td><td>${escapeHtml(prettyName(corr.b))}</td><td>${Number(corr.r).toFixed(3)}</td><td class="${corr.p < .05 ? 'pvalue-strong' : ''}">${formatP(corr.p)}</td><td>${corr.n}</td></tr>`;
+  }).join('') || '<tr><td colspan="5">No saved correlations found.</td></tr>';
 }
 
 function formatP(value) {
@@ -105,8 +152,8 @@ function initSpendingCalculator() {
     .map(year => `<option value="${year}">${year}${year > lastActualYear ? ' (estimate)' : year === lastActualYear ? ' (latest actual)' : ''}</option>`).join('');
   baseSelect.innerHTML = yearOptions;
   targetSelect.innerHTML = yearOptions;
-  baseSelect.value = String(Math.min(new Date().getFullYear(), lastScenarioYear));
-  targetSelect.value = String(lastActualYear);
+  baseSelect.value = String(lastActualYear);
+  targetSelect.value = String(Math.max(firstYear, lastActualYear - 24));
   ['grocery-spend','restaurant-spend','base-year-select','target-year-select','forecast-select','custom-home-rate','custom-away-rate'].forEach(id => {
     $(`#${id}`).addEventListener('input', updateSpendingComparison);
     $(`#${id}`).addEventListener('change', updateSpendingComparison);
